@@ -1,4 +1,4 @@
-# Convert URLs from Google Sheets to Drive markdown files with Gaffa
+# Convert URLs from Google Sheets to Google Drive markdown files with Gaffa
 
 Keep a list of URLs in a Google Sheet and let the workflow turn each page into clean markdown in Google Drive. It runs on a schedule and marks each row as it goes.
 

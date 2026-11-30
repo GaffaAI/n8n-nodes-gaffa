@@ -1,4 +1,4 @@
-# Email new article digests from any web page with Gaffa and Resend
+# Email article digests from any web page with Gaffa and Resend
 
 Get an email whenever a page you follow publishes something new. The workflow checks the page on a schedule, remembers what it has already sent, and mails the new items as one digest. No feed needed.
 

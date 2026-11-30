@@ -1,4 +1,4 @@
-# Qualify inbound website leads from forms with Gaffa and HubSpot
+# Qualify inbound website leads from forms using Gaffa and HubSpot
 
 Check every new lead against your ideal customer before it lands in HubSpot.
 

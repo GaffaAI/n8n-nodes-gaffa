@@ -40,13 +40,13 @@ Gaffa requests are asynchronous. By default the node submits the request and pol
 
 Ready-made workflows built on this node, each with setup steps in its README:
 
-- [Email new article digests from any web page with Gaffa and Resend](https://github.com/GaffaAI/n8n-nodes-gaffa/tree/main/templates/articles-digest)
+- [Email article digests from any web page with Gaffa and Resend](https://github.com/GaffaAI/n8n-nodes-gaffa/tree/main/templates/articles-digest)
 - [Track and update company job openings in Airtable with Gaffa](https://github.com/GaffaAI/n8n-nodes-gaffa/tree/main/templates/jobs-to-airtable)
-- [Qualify inbound website leads from forms with Gaffa and HubSpot](https://github.com/GaffaAI/n8n-nodes-gaffa/tree/main/templates/lead-to-crm)
+- [Qualify inbound website leads from forms using Gaffa and HubSpot](https://github.com/GaffaAI/n8n-nodes-gaffa/tree/main/templates/lead-to-crm)
 - [Archive changed web pages as PDFs in Google Drive with Google Sheets and Gaffa](https://github.com/GaffaAI/n8n-nodes-gaffa/tree/main/templates/page-to-pdf)
 - [Track web page table changes with Google Sheets and Gaffa](https://github.com/GaffaAI/n8n-nodes-gaffa/tree/main/templates/table-to-sheets)
-- [Convert URLs from Google Sheets to Drive markdown files with Gaffa](https://github.com/GaffaAI/n8n-nodes-gaffa/tree/main/templates/url-to-markdown)
-- [Extract structured JSON from web pages via a webhook API with Gaffa](https://github.com/GaffaAI/n8n-nodes-gaffa/tree/main/templates/webhook-to-json)
+- [Convert URLs from Google Sheets to Google Drive markdown files with Gaffa](https://github.com/GaffaAI/n8n-nodes-gaffa/tree/main/templates/url-to-markdown)
+- [Extract structured JSON from web pages via a webhook API using Gaffa](https://github.com/GaffaAI/n8n-nodes-gaffa/tree/main/templates/webhook-to-json)
 
 ## Notes
 

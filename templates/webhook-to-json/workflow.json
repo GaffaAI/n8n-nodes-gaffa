@@ -1,69 +1,91 @@
 {
-  "name": "Extract structured JSON from web pages via a webhook API with Gaffa",
+  "name": "Extract structured JSON from web pages via a webhook API using Gaffa",
   "nodes": [
     {
-      "id": "w1",
-      "name": "Receive the request",
-      "webhookId": "8f2b6c1e-854a-4d3b-9c7e-5a1e0d854001",
-      "type": "n8n-nodes-base.webhook",
-      "typeVersion": 2.1,
-      "position": [
-        0,
-        32
-      ],
       "parameters": {
         "httpMethod": "POST",
         "path": "extract",
         "authentication": "headerAuth",
         "responseMode": "responseNode",
         "options": {}
-      }
+      },
+      "id": "752a39c6-b49e-5a0a-9034-dc9632d0185f",
+      "name": "Receive the request",
+      "webhookId": "507217b7-11eb-5c44-873c-362e3bf18887",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        16,
+        -32
+      ]
     },
     {
-      "id": "w2",
-      "name": "Settings",
-      "type": "n8n-nodes-base.set",
-      "typeVersion": 3.4,
-      "position": [
-        224,
-        32
-      ],
       "parameters": {
         "assignments": {
           "assignments": [
             {
-              "id": "w2-0",
+              "id": "Settings-0",
               "name": "max_cache_age",
               "type": "number",
               "value": 3600
+            },
+            {
+              "id": "Settings-1",
+              "name": "max_urls",
+              "type": "number",
+              "value": 20
+            },
+            {
+              "id": "Settings-2",
+              "name": "max_attempts",
+              "type": "number",
+              "value": 3
+            },
+            {
+              "id": "Settings-3",
+              "name": "retry_wait_seconds",
+              "type": "number",
+              "value": 30
+            },
+            {
+              "id": "Settings-4",
+              "name": "repeat_window_minutes",
+              "type": "number",
+              "value": 60
+            },
+            {
+              "id": "Settings-5",
+              "name": "time_limit_ms",
+              "type": "number",
+              "value": 60000
             }
           ]
         },
         "options": {}
-      }
+      },
+      "id": "6d7f581d-095e-533a-ab04-c702ff11245a",
+      "name": "Settings",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        240,
+        -32
+      ]
     },
     {
-      "id": "w3",
+      "parameters": {
+        "jsCode": "// Check the request body and build one Gaffa request per URL. Problems go back to the caller as a 400, so nothing throws here.\nconst body = $('Receive the request').first().json.body;\nconst settings = $('Settings').first().json;\nconst types = ['string', 'integer', 'double', 'decimal', 'boolean', 'datetime', 'array', 'object'];\nconst isHttp = (value) => typeof value === 'string' && /^https?:\\/\\/\\S+$/i.test(value.trim());\n\nfunction checkFields(fields, path) {\n  if (!Array.isArray(fields) || fields.length === 0) return `${path} must be a non-empty list`;\n  for (const [i, field] of fields.entries()) {\n    const at = `${path}[${i}]`;\n    if (!field || typeof field.name !== 'string' || !field.name.trim()) return `${at} needs a name`;\n    if (typeof field.description !== 'string' || !field.description.trim()) return `${at} needs a description`;\n    const type = field.type || 'string';\n    if (!types.includes(type)) return `${at} has the unknown type \"${type}\", use one of ${types.join(', ')}`;\n    if (type === 'array' || type === 'object') {\n      const nested = checkFields(field.fields, `${at}.fields`);\n      if (nested) return nested;\n    }\n  }\n  return '';\n}\n\n// Only array and object fields carry nested fields, anything else the caller sends there is dropped.\nconst toSchema = (fields) => fields.map((field) => {\n  const type = field.type || 'string';\n  return {\n    type,\n    name: field.name.trim(),\n    description: field.description.trim(),\n    ...(type === 'array' || type === 'object' ? { fields: toSchema(field.fields) } : {}),\n  };\n});\n\nlet error = '';\nif (!body || typeof body !== 'object') error = 'Send a JSON body with urls, a callback_url and a list of fields';\nelse if (!Array.isArray(body.urls) || body.urls.length === 0) error = 'urls must be a non-empty list';\nelse if (body.urls.length > settings.max_urls) error = `urls takes at most ${settings.max_urls} addresses per request`;\nelse if (!body.urls.every(isHttp)) error = 'every entry in urls must be an http or https address';\nelse if (!isHttp(body.callback_url)) error = 'callback_url must be an http or https address';\nelse if (body.selector != null && typeof body.selector !== 'string') error = 'selector must be a string';\nelse error = checkFields(body.fields, 'fields');\nif (error) return [{ json: { error } }];\n\nconst action = {\n  type: 'parse_json',\n  output_type: 'inline',\n  data_schema: { name: 'result', description: 'The requested fields from the page', fields: toSchema(body.fields) },\n  ...(typeof body.selector === 'string' && body.selector.trim() ? { selector: body.selector.trim() } : {}),\n};\n// The same address twice would only cost a second Gaffa call.\nconst urls = [...new Set(body.urls.map((url) => url.trim()))];\n// A client that retries after a timeout sends the same Idempotency-Key, or failing that the same body.\nconst headers = $('Receive the request').first().json.headers;\nconst key = String(headers['idempotency-key'] || '').trim();\nconst requestKey = key ? `key:${key}` : JSON.stringify({ urls: [...urls].sort(), fields: body.fields, selector: body.selector || '', callback_url: body.callback_url.trim() });\nreturn [{ json: {\n  job_id: String($execution.id),\n  request_key: requestKey,\n  callback_url: body.callback_url.trim(),\n  requests: urls.map((url) => ({\n    url,\n    gaffa_body: { url, max_cache_age: settings.max_cache_age, settings: { time_limit: settings.time_limit_ms, actions: [action] } },\n  })),\n} }];"
+      },
+      "id": "2cf8e868-14f4-5319-8c04-e87e4a715653",
       "name": "Check the request",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        448,
-        32
-      ],
-      "parameters": {
-        "jsCode": "// Check the request body and build the Gaffa request. Problems go back to the caller as a 400, so nothing throws here.\nconst body = $('Receive the request').first().json.body;\nconst types = ['string', 'integer', 'double', 'decimal', 'boolean', 'datetime', 'array', 'object'];\n\nfunction checkFields(fields, path) {\n  if (!Array.isArray(fields) || fields.length === 0) return `${path} must be a non-empty list`;\n  for (const [i, field] of fields.entries()) {\n    const at = `${path}[${i}]`;\n    if (!field || typeof field.name !== 'string' || !field.name.trim()) return `${at} needs a name`;\n    if (typeof field.description !== 'string' || !field.description.trim()) return `${at} needs a description`;\n    const type = field.type || 'string';\n    if (!types.includes(type)) return `${at} has the unknown type \"${type}\", use one of ${types.join(', ')}`;\n    if (type === 'array' || type === 'object') {\n      const nested = checkFields(field.fields, `${at}.fields`);\n      if (nested) return nested;\n    }\n  }\n  return '';\n}\n\n// Only array and object fields carry nested fields, anything else the caller sends there is dropped.\nconst toSchema = (fields) => fields.map((field) => {\n  const type = field.type || 'string';\n  return {\n    type,\n    name: field.name.trim(),\n    description: field.description.trim(),\n    ...(type === 'array' || type === 'object' ? { fields: toSchema(field.fields) } : {}),\n  };\n});\n\nlet error = '';\nif (!body || typeof body !== 'object') error = 'Send a JSON body with a url and a list of fields';\nelse if (typeof body.url !== 'string' || !/^https?:\\/\\/\\S+$/i.test(body.url.trim())) error = 'url must be an http or https address';\nelse if (body.selector != null && typeof body.selector !== 'string') error = 'selector must be a string';\nelse error = checkFields(body.fields, 'fields');\nif (error) return [{ json: { error } }];\n\nconst action = {\n  type: 'parse_json',\n  output_type: 'inline',\n  data_schema: { name: 'result', description: 'The requested fields from the page', fields: toSchema(body.fields) },\n  ...(typeof body.selector === 'string' && body.selector.trim() ? { selector: body.selector.trim() } : {}),\n};\nreturn [{ json: { gaffa_body: {\n  url: body.url.trim(),\n  max_cache_age: $('Settings').first().json.max_cache_age,\n  settings: { time_limit: 60000, actions: [action] },\n} } }];"
-      }
+        464,
+        -32
+      ]
     },
     {
-      "id": "w4",
-      "name": "Valid request?",
-      "type": "n8n-nodes-base.if",
-      "typeVersion": 2.2,
-      "position": [
-        672,
-        32
-      ],
       "parameters": {
         "conditions": {
           "options": {
@@ -74,7 +96,7 @@
           },
           "conditions": [
             {
-              "id": "w4-c",
+              "id": "valid",
               "leftValue": "={{ $json.error }}",
               "rightValue": "",
               "operator": {
@@ -87,50 +109,133 @@
           "combinator": "and"
         },
         "options": {}
-      }
+      },
+      "id": "eebd304e-dea5-5fe0-978f-383dc57952d3",
+      "name": "Valid request?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        688,
+        -32
+      ]
     },
     {
-      "id": "w5",
-      "name": "Reject the request",
-      "type": "n8n-nodes-base.respondToWebhook",
-      "typeVersion": 1.5,
-      "position": [
-        672,
-        256
-      ],
       "parameters": {
         "respondWith": "json",
         "responseBody": "={{ { error: $json.error } }}",
         "options": {
           "responseCode": 400
         }
-      }
+      },
+      "id": "68fb7e3a-0838-5eed-86a1-effaffa9bdd2",
+      "name": "Reject the request",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        912,
+        160
+      ]
     },
     {
-      "id": "w6",
-      "name": "Extract the fields",
-      "type": "@gaffa-dev/n8n-nodes-gaffa.gaffa",
-      "typeVersion": 1,
-      "onError": "continueRegularOutput",
-      "position": [
-        1024,
-        32
-      ],
       "parameters": {
-        "operation": "sendRequest",
-        "body": "={{ JSON.stringify($json.gaffa_body) }}",
-        "options": {}
-      }
+        "value": "={{ $json.request_key }}",
+        "dataPropertyName": "request_hash"
+      },
+      "id": "01eaa0e6-bf44-5988-b2ec-24172faee488",
+      "name": "Hash the request",
+      "type": "n8n-nodes-base.crypto",
+      "typeVersion": 2,
+      "position": [
+        912,
+        -32
+      ]
     },
     {
-      "id": "w7",
-      "name": "Extracted?",
-      "type": "n8n-nodes-base.if",
-      "typeVersion": 2.2,
+      "parameters": {
+        "resource": "table",
+        "operation": "create",
+        "tableName": "extraction_jobs",
+        "columns": {
+          "column": [
+            {
+              "name": "job_id"
+            },
+            {
+              "name": "request_hash"
+            },
+            {
+              "name": "status"
+            },
+            {
+              "name": "total",
+              "type": "number"
+            },
+            {
+              "name": "succeeded",
+              "type": "number"
+            },
+            {
+              "name": "failed",
+              "type": "number"
+            },
+            {
+              "name": "results"
+            }
+          ]
+        },
+        "options": {
+          "createIfNotExists": true
+        }
+      },
+      "id": "9b4ddd89-edcc-5d72-8995-39d7ffa52592",
+      "name": "Create the job table if missing",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1,
       "position": [
-        1248,
-        32
-      ],
+        1216,
+        112
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "extraction_jobs"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "request_hash",
+              "keyValue": "={{ $('Hash the request').first().json.request_hash }}"
+            },
+            {
+              "keyName": "status",
+              "condition": "neq",
+              "keyValue": "delivery_failed"
+            },
+            {
+              "keyName": "createdAt",
+              "condition": "gt",
+              "keyValue": "={{ $now.minus({ minutes: $('Settings').first().json.repeat_window_minutes }).toISO() }}"
+            }
+          ]
+        },
+        "limit": 1
+      },
+      "id": "5a4d8b22-5ff9-5e71-a0be-1f9ae27ad353",
+      "name": "Find a recent identical job",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1,
+      "alwaysOutputData": true,
+      "position": [
+        1440,
+        112
+      ]
+    },
+    {
       "parameters": {
         "conditions": {
           "options": {
@@ -141,7 +246,192 @@
           },
           "conditions": [
             {
-              "id": "w7-c",
+              "id": "repeat",
+              "leftValue": "={{ $json.job_id }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "5c029097-f177-5afe-8167-1c7d8884ad60",
+      "name": "Repeat request?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1664,
+        112
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { job_id: $json.job_id, status: $json.status, repeat: true } }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "239342cf-d393-5b88-a0d9-57d27c4f9de2",
+      "name": "Return the existing job",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        1888,
+        -48
+      ]
+    },
+    {
+      "parameters": {
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "extraction_jobs"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "job_id": "={{ $('Check the request').first().json.job_id }}",
+            "request_hash": "={{ $('Hash the request').first().json.request_hash }}",
+            "status": "running",
+            "total": "={{ $('Check the request').first().json.requests.length }}"
+          }
+        },
+        "options": {}
+      },
+      "id": "52c9204c-bb5f-5562-bb58-82a7db7195ee",
+      "name": "Record the job",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1,
+      "position": [
+        1888,
+        112
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { job_id: $('Check the request').first().json.job_id, urls: $('Check the request').first().json.requests.length } }}",
+        "options": {
+          "responseCode": 202
+        }
+      },
+      "id": "d65b62d1-9f16-5556-bc9a-070db4bc239c",
+      "name": "Accept the job",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        2112,
+        112
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "Prepare the URLs-0",
+              "name": "requests",
+              "type": "array",
+              "value": "={{ $('Check the request').first().json.requests }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "cd432f6c-524a-505b-8203-2f21b42ce682",
+      "name": "Prepare the URLs",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        0,
+        560
+      ]
+    },
+    {
+      "parameters": {
+        "fieldToSplitOut": "requests",
+        "options": {}
+      },
+      "id": "bcb9d4a5-d41b-576d-9f68-726a3d7e6558",
+      "name": "One item per URL",
+      "type": "n8n-nodes-base.splitOut",
+      "typeVersion": 1,
+      "position": [
+        208,
+        560
+      ]
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "id": "14782edd-f8ea-537c-8a0a-c8045163676f",
+      "name": "Loop over the URLs",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        448,
+        560
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "Track the attempt-0",
+              "name": "attempt",
+              "type": "number",
+              "value": "={{ ($json.attempt ?? 0) + 1 }}"
+            }
+          ]
+        },
+        "includeOtherFields": true,
+        "options": {}
+      },
+      "id": "b050207a-e1a4-5260-907e-9239a55a7757",
+      "name": "Track the attempt",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        672,
+        560
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "sendRequest",
+        "body": "={{ JSON.stringify($json.gaffa_body) }}",
+        "options": {}
+      },
+      "id": "076d4b43-e92a-517d-bac4-e456139421b3",
+      "name": "Extract the fields",
+      "type": "@gaffa-dev/n8n-nodes-gaffa.gaffa",
+      "typeVersion": 1,
+      "position": [
+        896,
+        560
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "extracted",
               "leftValue": "={{ $json.error }}",
               "rightValue": "",
               "operator": {
@@ -154,89 +444,653 @@
           "combinator": "and"
         },
         "options": {}
-      }
+      },
+      "id": "40ed9e29-a0ac-51d2-aa15-ee29e65d4729",
+      "name": "Extracted?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1120,
+        560
+      ]
     },
     {
-      "id": "w8",
-      "name": "Send the data",
-      "type": "n8n-nodes-base.respondToWebhook",
-      "typeVersion": 1.5,
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "Keep the data-0",
+              "name": "url",
+              "type": "string",
+              "value": "={{ $('Track the attempt').item.json.url }}"
+            },
+            {
+              "id": "Keep the data-1",
+              "name": "ok",
+              "type": "boolean",
+              "value": true
+            },
+            {
+              "id": "Keep the data-2",
+              "name": "data",
+              "type": "object",
+              "value": "={{ $json.actions[0].output }}"
+            },
+            {
+              "id": "Keep the data-3",
+              "name": "from_cache",
+              "type": "boolean",
+              "value": "={{ $json.from_cache }}"
+            },
+            {
+              "id": "Keep the data-4",
+              "name": "attempts",
+              "type": "number",
+              "value": "={{ $('Track the attempt').item.json.attempt }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "66b14636-f4da-59f3-ac7c-59f2fedfd95e",
+      "name": "Keep the data",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
       "position": [
-        1472,
-        -64
+        1344,
+        352
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "transient",
+              "leftValue": "={{ /too many requests|failed to (process|handle)|not able to process|bad gateway|unavailable|timed.?out|did not finish|closed .*unexpectedly|aborted|DNS server/i.test($json.error) }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            },
+            {
+              "id": "attempts-left",
+              "leftValue": "={{ $('Track the attempt').item.json.attempt }}",
+              "rightValue": "={{ $('Settings').first().json.max_attempts }}",
+              "operator": {
+                "type": "number",
+                "operation": "lt"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "98c6f79d-9f0d-56e0-9e3c-6a61f7d15945",
+      "name": "Worth a retry?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1344,
+        656
+      ]
+    },
+    {
+      "parameters": {
+        "amount": "={{ $('Settings').first().json.retry_wait_seconds }}"
+      },
+      "id": "8c0f8497-03c2-5b38-9469-c7812fee1ed4",
+      "name": "Wait before retrying",
+      "webhookId": "9ff46c1c-c904-57f7-97fe-edcd8ae4571d",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        1568,
+        592
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "Restore the request-0",
+              "name": "url",
+              "type": "string",
+              "value": "={{ $('Track the attempt').item.json.url }}"
+            },
+            {
+              "id": "Restore the request-1",
+              "name": "gaffa_body",
+              "type": "object",
+              "value": "={{ $('Track the attempt').item.json.gaffa_body }}"
+            },
+            {
+              "id": "Restore the request-2",
+              "name": "attempt",
+              "type": "number",
+              "value": "={{ $('Track the attempt').item.json.attempt }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "91e3f930-59d8-5da4-bce0-6247ec02e30e",
+      "name": "Restore the request",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1792,
+        592
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "Keep the error-0",
+              "name": "url",
+              "type": "string",
+              "value": "={{ $('Track the attempt').item.json.url }}"
+            },
+            {
+              "id": "Keep the error-1",
+              "name": "ok",
+              "type": "boolean",
+              "value": false
+            },
+            {
+              "id": "Keep the error-2",
+              "name": "error",
+              "type": "string",
+              "value": "={{ $json.error }}"
+            },
+            {
+              "id": "Keep the error-3",
+              "name": "attempts",
+              "type": "number",
+              "value": "={{ $('Track the attempt').item.json.attempt }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "84bffbed-d524-53b9-b798-e1f4a4c2c956",
+      "name": "Keep the error",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1568,
+        816
+      ]
+    },
+    {
+      "parameters": {
+        "aggregate": "aggregateAllItemData",
+        "destinationFieldName": "results",
+        "options": {}
+      },
+      "id": "348c26c2-5a18-509d-8afc-ef17d59e4aa0",
+      "name": "Collect the results",
+      "type": "n8n-nodes-base.aggregate",
+      "typeVersion": 1,
+      "position": [
+        0,
+        1152
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// The callback body is signed as this exact string, so it is built once and sent as is.\nconst results = $json.results;\nconst succeeded = results.filter((r) => r.ok).length;\nconst payload = {\n  job_id: $('Check the request').first().json.job_id,\n  status: 'done',\n  total: results.length,\n  succeeded,\n  failed: results.length - succeeded,\n  results,\n};\nreturn [{ json: { ...payload, body_text: JSON.stringify(payload) } }];"
+      },
+      "id": "f8330d8b-0b09-5dd1-a6a7-9e5f5d5bb9b1",
+      "name": "Build the payload",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        224,
+        1152
+      ]
+    },
+    {
+      "parameters": {
+        "action": "hmac",
+        "value": "={{ $json.body_text }}",
+        "dataPropertyName": "signature"
+      },
+      "id": "6b5bd475-9b9c-562a-a3df-ff674f5106d9",
+      "name": "Sign the payload",
+      "type": "n8n-nodes-base.crypto",
+      "typeVersion": 2,
+      "position": [
+        448,
+        1152
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "extraction_jobs"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "job_id",
+              "keyValue": "={{ $('Check the request').first().json.job_id }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "status": "done",
+            "succeeded": "={{ $('Sign the payload').first().json.succeeded }}",
+            "failed": "={{ $('Sign the payload').first().json.failed }}",
+            "results": "={{ $('Sign the payload').first().json.body_text }}"
+          }
+        },
+        "options": {}
+      },
+      "id": "66e0e14e-8015-5301-a816-9b5e36be19de",
+      "name": "Save the result",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1,
+      "position": [
+        672,
+        1152
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Check the request').first().json.callback_url }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Signature",
+              "value": "=sha256={{ $('Sign the payload').first().json.signature }}"
+            },
+            {
+              "name": "X-Job-Id",
+              "value": "={{ $('Check the request').first().json.job_id }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ $('Sign the payload').first().json.body_text }}",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true
+            }
+          }
+        }
+      },
+      "id": "7c903972-cb4f-5e52-9920-6cbcba57b450",
+      "name": "Send to the callback URL",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "position": [
+        896,
+        1152
       ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "delivered",
+              "leftValue": "={{ $json.error }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "empty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "83046281-e629-5a97-8986-eec960f2afda",
+      "name": "Delivered?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1120,
+        1152
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "extraction_jobs"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "job_id",
+              "keyValue": "={{ $('Check the request').first().json.job_id }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "status": "delivery_failed"
+          }
+        },
+        "options": {}
+      },
+      "id": "88cf4e69-6eb7-5b82-99cf-cde41ff31122",
+      "name": "Mark the delivery as failed",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1,
+      "position": [
+        1344,
+        1344
+      ]
+    },
+    {
+      "parameters": {
+        "errorMessage": "=Could not deliver job {{ $('Check the request').first().json.job_id }} to {{ $('Check the request').first().json.callback_url }}: {{ $('Send to the callback URL').first().json.error.message || $('Send to the callback URL').first().json.error }}"
+      },
+      "id": "4118cfbc-acb2-52c6-a757-5d7399d2ca75",
+      "name": "Stop with an error",
+      "type": "n8n-nodes-base.stopAndError",
+      "typeVersion": 1,
+      "position": [
+        1568,
+        1344
+      ]
+    },
+    {
+      "parameters": {
+        "path": "extract-status",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "32958d0e-1ccc-56ef-a4ad-52a9121c5b8c",
+      "name": "Receive a status request",
+      "webhookId": "dda2e4e2-e9d7-5065-9922-1c701462a5be",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        32,
+        1632
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "table",
+        "operation": "create",
+        "tableName": "extraction_jobs",
+        "columns": {
+          "column": [
+            {
+              "name": "job_id"
+            },
+            {
+              "name": "request_hash"
+            },
+            {
+              "name": "status"
+            },
+            {
+              "name": "total",
+              "type": "number"
+            },
+            {
+              "name": "succeeded",
+              "type": "number"
+            },
+            {
+              "name": "failed",
+              "type": "number"
+            },
+            {
+              "name": "results"
+            }
+          ]
+        },
+        "options": {
+          "createIfNotExists": true
+        }
+      },
+      "id": "3fdd7420-2ec6-562c-aa20-7fa0d2e87be9",
+      "name": "Create the table for status requests",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1,
+      "position": [
+        256,
+        1632
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "extraction_jobs"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "job_id",
+              "keyValue": "={{ String($('Receive a status request').first().json.query.job_id || '') }}"
+            }
+          ]
+        },
+        "limit": 1
+      },
+      "id": "d59be51c-12b6-549c-9c1c-80082c19d876",
+      "name": "Look up the job",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1,
+      "alwaysOutputData": true,
+      "position": [
+        480,
+        1632
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "found",
+              "leftValue": "={{ $json.job_id }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "331d83e5-262c-53f4-ae3b-ca04d5f39d9e",
+      "name": "Job found?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        704,
+        1632
+      ]
+    },
+    {
       "parameters": {
         "respondWith": "json",
-        "responseBody": "={{ { data: $json.actions[0].output, from_cache: $json.from_cache } }}",
+        "responseBody": "={{ { job_id: $json.job_id, status: $json.status, total: $json.total, succeeded: $json.succeeded, failed: $json.failed, results: $json.results ? JSON.parse($json.results).results : null } }}",
         "options": {
           "responseCode": 200
         }
-      }
-    },
-    {
-      "id": "w9",
-      "name": "Report the failure",
+      },
+      "id": "ea756a4c-d4f7-5667-b76d-64c2ab667e1c",
+      "name": "Return the job",
       "type": "n8n-nodes-base.respondToWebhook",
       "typeVersion": 1.5,
       "position": [
-        1472,
-        160
-      ],
-      "parameters": {
-        "respondWith": "json",
-        "responseBody": "={{ { error: $json.error } }}",
-        "options": {
-          "responseCode": 502
-        }
-      }
+        928,
+        1632
+      ]
     },
     {
-      "id": "n1",
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { error: \"No job with that job_id\" } }}",
+        "options": {
+          "responseCode": 404
+        }
+      },
+      "id": "87763c3f-1957-51c8-b2cf-18539e365e62",
+      "name": "Unknown job",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        928,
+        1824
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## Extract structured JSON from web pages via a webhook API using Gaffa\n\nTurn n8n into a small extraction API: other apps POST a batch of URLs and the fields they want, and get structured JSON back from [Gaffa](https://gaffa.dev/?utm_source=n8n&utm_medium=referral&utm_campaign=n8n-nodes-gaffa) on a signed callback.\n\n### Who's it for\nDevelopers and teams who want web data extraction behind one endpoint, without running browsers or writing scrapers.\n\n### How it works\n1. **Request**: `POST /extract` with `urls`, `fields` and a `callback_url`, behind header auth. A bad body gets a 400.\n2. **Repeat requests**: the same body or `Idempotency-Key` within the window gets the existing `job_id` back, unless its delivery failed.\n3. **Job record**: each job is stored in the `extraction_jobs` data table, and the caller gets a 202 with its `job_id`.\n4. **Extraction**: each URL goes to Gaffa's `parse_json` through the [Gaffa node](https://www.npmjs.com/package/@gaffa-dev/n8n-nodes-gaffa). Rate limits, timeouts, dropped connections and server errors are retried after a wait, other failures are kept per URL.\n5. **Delivery**: the results are saved to the job, signed and posted to `callback_url` with an `X-Signature: sha256=<hex>` header. A failed delivery marks the job and stops with an error.\n6. **Status**: `GET /extract-status?job_id=...` returns the job and its results, or a 404.\n\n### Setup\n1. Add your Gaffa API key to the Gaffa node.\n2. Create a Header Auth credential for both webhooks, callers send that header.\n3. Create a Crypto credential with the signing secret you share with the receiver.\n4. Publish the workflow. The data table is created on the first request.\n\n### Requirements\n- A [Gaffa](https://gaffa.dev/?utm_source=n8n&utm_medium=referral&utm_campaign=n8n-nodes-gaffa) account and API key\n- The [Gaffa community node](https://www.npmjs.com/package/@gaffa-dev/n8n-nodes-gaffa)\n\n### Customization tips\n- Change the limits, retries and the repeat window in Settings.\n- The receiver checks `X-Signature` against HMAC-SHA256 of the raw body with the shared secret.\n- Data tables share a storage limit, so delete old jobs now and then. Two identical requests at the same moment can still both run.",
+        "height": 736,
+        "width": 880
+      },
+      "id": "4dad0b1d-3830-51b7-8602-e165ab41d812",
       "name": "Overview",
       "type": "n8n-nodes-base.stickyNote",
       "typeVersion": 1,
       "position": [
-        -1008,
-        -224
-      ],
-      "parameters": {
-        "content": "## Extract structured JSON from web pages via a webhook API with Gaffa\n\nTurn any web page into the JSON you ask for. POST a URL and a list of fields to this webhook and get back just those fields.\n\n### Who's it for\nDevelopers and AI agent builders who want one \"give me these fields from this URL\" endpoint for their apps, forms or agents.\n\n### How it works\n- The webhook only accepts requests that carry a secret key of your choice in a header.\n- The Check the request node validates the body and answers 400 with the reason when something is wrong.\n- [Gaffa](https://gaffa.dev/?utm_source=n8n&utm_medium=referral&utm_campaign=n8n-nodes-gaffa) loads the page in a real browser and its `parse_json` action fills in the fields the caller asked for.\n- Repeat requests within `max_cache_age` come from Gaffa's cache, which saves time and credits.\n- The workflow answers 200 with the data, or 502 with Gaffa's error.\n\n```json\n{\n  \"url\": \"https://example.com/product\",\n  \"fields\": [\n    { \"name\": \"title\", \"description\": \"The product title\" },\n    { \"name\": \"price\", \"type\": \"double\", \"description\": \"The price as a number\" }\n  ]\n}\n```\n\n### Setup\n1. Install the [Gaffa community node](https://www.npmjs.com/package/@gaffa-dev/n8n-nodes-gaffa).\n2. Create an API key at [gaffa.dev](https://gaffa.dev/?utm_source=n8n&utm_medium=referral&utm_campaign=n8n-nodes-gaffa) and add it as the Gaffa API credential.\n3. Create a Header Auth credential with a header name like X-API-Key and a secret value, and pick it in the Receive the request node.\n4. Publish and POST JSON to the production URL with that header and `Content-Type: application/json`.\n\n### Requirements\n- A Gaffa API key\n\n### Customization tips\n- Set `max_cache_age` in Settings in seconds. 0 always loads the page fresh.\n- Send a `selector` in the body to read only part of the page, which is cheaper and more accurate.\n- Field types are string, integer, double, decimal, boolean, datetime, array and object. Array and object fields take their own `fields` list.",
-        "height": 896,
-        "width": 880,
-        "color": 1
-      }
+        -960,
+        -144
+      ]
     },
     {
-      "id": "n2",
-      "name": "1. Receive and check the request",
+      "parameters": {
+        "content": "### 1. Receive and check the request\nHeader auth, a body check and a hash of the request for repeat detection.",
+        "height": 464,
+        "width": 1168,
+        "color": 7
+      },
+      "id": "26e6048a-d50b-5e9b-a5ef-8f31e526a866",
+      "name": "Section 1",
       "type": "n8n-nodes-base.stickyNote",
       "typeVersion": 1,
       "position": [
-        -96,
-        -96
-      ],
-      "parameters": {
-        "content": "### 1. Receive and check the request\nThe webhook checks the secret key in the header. Settings holds the cache age. A body without a valid url and field list gets a 400 with the reason.",
-        "height": 528,
-        "width": 912,
-        "color": 7
-      }
+        -48,
+        -144
+      ]
     },
     {
-      "id": "n3",
-      "name": "2. Extract and answer",
+      "parameters": {
+        "content": "### 2. Repeat requests and the job record\nA recent identical request gets its existing job back, a new one is recorded and accepted.",
+        "height": 464,
+        "width": 1136,
+        "color": 7
+      },
+      "id": "4e887361-02c6-557a-8291-7a568697b3ab",
+      "name": "Section 2",
       "type": "n8n-nodes-base.stickyNote",
       "typeVersion": 1,
       "position": [
-        928,
-        -224
-      ],
+        1136,
+        -144
+      ]
+    },
+    {
       "parameters": {
-        "content": "### 2. Extract and answer\nGaffa reads the page and fills in the fields. The caller gets the data with a 200, or the error with a 502.",
-        "height": 656,
-        "width": 720,
+        "content": "### 3. Extract each URL\nOne Gaffa request per URL. Rate limits, timeouts and server errors are retried after a wait, up to max_attempts.",
+        "height": 688,
+        "width": 2064,
         "color": 7
-      }
+      },
+      "id": "26be3e4e-68c7-5f23-9dda-4f844134f601",
+      "name": "Section 3",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -48,
+        336
+      ]
+    },
+    {
+      "parameters": {
+        "content": "### 4. Finish, sign and deliver\nThe results are saved to the job, signed and posted to the callback URL.",
+        "height": 448,
+        "width": 1840,
+        "color": 7
+      },
+      "id": "fb5aa8dc-eee5-5674-a090-5deeb160abca",
+      "name": "Section 4",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -48,
+        1056
+      ]
+    },
+    {
+      "parameters": {
+        "content": "### 5. Job status\n`GET /extract-status?job_id=...` answers with the job, or 404 if it is unknown.",
+        "height": 448,
+        "width": 1168,
+        "color": 7
+      },
+      "id": "f4ab6676-07ff-5752-960e-fc2ef1558b04",
+      "name": "Section 5",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -48,
+        1536
+      ]
     }
   ],
   "connections": {
@@ -277,7 +1131,7 @@
       "main": [
         [
           {
-            "node": "Extract the fields",
+            "node": "Hash the request",
             "type": "main",
             "index": 0
           }
@@ -285,6 +1139,130 @@
         [
           {
             "node": "Reject the request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Hash the request": {
+      "main": [
+        [
+          {
+            "node": "Create the job table if missing",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create the job table if missing": {
+      "main": [
+        [
+          {
+            "node": "Find a recent identical job",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find a recent identical job": {
+      "main": [
+        [
+          {
+            "node": "Repeat request?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Repeat request?": {
+      "main": [
+        [
+          {
+            "node": "Return the existing job",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Record the job",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Record the job": {
+      "main": [
+        [
+          {
+            "node": "Accept the job",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Accept the job": {
+      "main": [
+        [
+          {
+            "node": "Prepare the URLs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare the URLs": {
+      "main": [
+        [
+          {
+            "node": "One item per URL",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "One item per URL": {
+      "main": [
+        [
+          {
+            "node": "Loop over the URLs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Loop over the URLs": {
+      "main": [
+        [
+          {
+            "node": "Collect the results",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Track the attempt",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Track the attempt": {
+      "main": [
+        [
+          {
+            "node": "Extract the fields",
             "type": "main",
             "index": 0
           }
@@ -306,14 +1284,205 @@
       "main": [
         [
           {
-            "node": "Send the data",
+            "node": "Keep the data",
             "type": "main",
             "index": 0
           }
         ],
         [
           {
-            "node": "Report the failure",
+            "node": "Worth a retry?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Worth a retry?": {
+      "main": [
+        [
+          {
+            "node": "Wait before retrying",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Keep the error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait before retrying": {
+      "main": [
+        [
+          {
+            "node": "Restore the request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Restore the request": {
+      "main": [
+        [
+          {
+            "node": "Track the attempt",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Keep the data": {
+      "main": [
+        [
+          {
+            "node": "Loop over the URLs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Keep the error": {
+      "main": [
+        [
+          {
+            "node": "Loop over the URLs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Collect the results": {
+      "main": [
+        [
+          {
+            "node": "Build the payload",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build the payload": {
+      "main": [
+        [
+          {
+            "node": "Sign the payload",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sign the payload": {
+      "main": [
+        [
+          {
+            "node": "Save the result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save the result": {
+      "main": [
+        [
+          {
+            "node": "Send to the callback URL",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send to the callback URL": {
+      "main": [
+        [
+          {
+            "node": "Delivered?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Delivered?": {
+      "main": [
+        [],
+        [
+          {
+            "node": "Mark the delivery as failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark the delivery as failed": {
+      "main": [
+        [
+          {
+            "node": "Stop with an error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Receive a status request": {
+      "main": [
+        [
+          {
+            "node": "Create the table for status requests",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create the table for status requests": {
+      "main": [
+        [
+          {
+            "node": "Look up the job",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Look up the job": {
+      "main": [
+        [
+          {
+            "node": "Job found?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Job found?": {
+      "main": [
+        [
+          {
+            "node": "Return the job",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Unknown job",
             "type": "main",
             "index": 0
           }
@@ -322,6 +1491,7 @@
     }
   },
   "settings": {
-    "executionOrder": "v1"
+    "executionOrder": "v1",
+    "binaryMode": "separate"
   }
 }
