@@ -2,13 +2,9 @@
 
 An n8n community node for [Gaffa](https://gaffa.dev/?utm_source=npm&utm_medium=referral&utm_campaign=n8n-nodes-gaffa), the browser-automation API. Use it to run Gaffa browser requests from a workflow: send a raw request, pull a page as markdown, or extract structured JSON.
 
-## Installation
+## Installation and credentials
 
-In n8n, go to Settings > Community Nodes and install `@gaffa-dev/n8n-nodes-gaffa`. For a self-hosted instance you can also `npm install @gaffa-dev/n8n-nodes-gaffa` in your n8n custom nodes folder.
-
-## Credentials
-
-Create a Gaffa API credential and paste your API key. The key is sent as the `X-API-Key` header on every request. You can get a key from your Gaffa dashboard.
+See [n8n in the Gaffa docs](https://gaffa.dev/docs/integrations/n8n) for how to install the node on n8n Cloud or self-hosted n8n, and how to connect your Gaffa API key.
 
 ## Operations
 
